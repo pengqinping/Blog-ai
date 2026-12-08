@@ -1,0 +1,13 @@
+{
+  "name": "agent-tutorial-blog",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Agent 应用开发教程：12 篇知识点系列 + 可运行示例 + 静态博客站（零依赖构建）",
+  "scripts": {
+    "build": "node blog/build.mjs",
+    "check": "node blog/check.mjs docs",
+    "serve": "python3 -m http.server 8080 --directory docs",
+    "dev": "npm run build && npm run serve",
+    "deploy": "npm run build && npm run check && git add docs && git commit -m \"docs: 重新构建站点\" && git push"
+  }
+}
