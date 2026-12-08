@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="系统化的 Agent 应用开发教程：LLM 调用、Prompt 工程、工具调用、Agent 循环、记忆、RAG、规划、多 Agent、评测、安全与生产工程。">
+<title>首页 · Agent 应用开发教程</title>
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="index.html"><span class="logo">AG</span><span>Agent 应用开发教程</span></a>
+  <nav>
+    <a href="index.html">首页</a>
+    <a href="posts/index.html">Agent 应用开发</a>
+  </nav>
+</header>
+<main class="home">
+  <section class="hero">
+    <div class="hero-inner">
+      <h1>Agent 应用开发教程</h1>
+      <p class="hero-sub">12 个知识点，从入门到高级</p>
+      <div class="hero-actions"><a class="btn primary" href="posts/index.html">Agent 应用开发 →</a></div>
+      <div class="hero-stats"><span><strong>13</strong> 篇Agent 应用开发</span></div>
+    </div>
+  </section>
+  <section class="section">
+  <div class="section-head">
+    <h2>Agent 应用开发 · 13 篇</h2>
+    <p>按知识点拆分的系列教程，每篇独立深入</p>
+  </div>
+  <div class="cards"><a class="card" href="posts/00-overview.html">
+    <div class="card-top"><span class="num">01</span></div>
+    <h3>课程总览与学习地图</h3>
+    <p>系列定位、三层学习地图、三句话设计哲学与使用建议</p>
+    <span class="card-link">阅读 →</span>
+  </a>
+<a class="card" href="posts/01-llm-basics.html">
+    <div class="card-top"><span class="badge green">基础</span><span class="num">02</span></div>
+    <h3>01 · LLM 基础与调用原理</h3>
+    <p>messages 结构、采样参数、上下文窗口机制、token 计费与 API 容错</p>
+    <span class="card-link">阅读 →</span>
+  </a>
+<a class="card" href="posts/02-prompt-engineering.html">
+    <div class="card-top"><span class="badge green">基础</span><span class="num">03</span></div>
+    <h3>02 · Prompt 工程</h3>
+    <p>系统提示词分层架构、few-shot 工程化、ReAct 格式与注入防护</p>
+    <span class="card-link">阅读 →</span>
+  </a>
+<a class="card" href="posts/03-structured-output.html">
+    <div class="card-top"><span class="badge green">基础</span><span class="num">04</span></div>
+    <h3>03 · 结构化输出</h3>
+    <p>schema 约束、strict 模式原理、校验-重试模式与适用边界</p>
+    <span class="card-link">阅读 →</span>
+  </a>
+<a class="card" href="posts/04-tools-and-mcp.html">
+    <div class="card-top"><span class="badge green">基础</span><span class="num">05</span></div>
+    <h3>04 · 工具调用与 MCP</h3>
+    <p>function calling 协议五步、并行调用、描述工程、错误设计、MCP 标准</p>
+    <span class="card-link">阅读 →</span>
+  </a>
+<a class="card" href="posts/05-agent-loop.html">
+    <div class="card-top"><span class="badge blue">进阶</span><span class="num">06</span></div>
+    <h3>05 · Agent 循环与状态机</h3>
+    <p>生产级 ReAct 循环、三重安全阀、错误恢复、断点续跑（含可运行示例）</p>
+    <span class="card-link">阅读 →</span>
+  </a>
+<a class="card" href="posts/06-memory.html">
+    <div class="card-top"><span class="badge blue">进阶</span><span class="num">07</span></div>
+    <h3>06 · 记忆系统</h3>
+    <p>四种上下文管理策略、摘要压缩、长期记忆三层架构与记忆腐烂治理</p>
+    <span class="card-link">阅读 →</span>
+  </a>
+<a class="card" href="posts/07-rag.html">
+    <div class="card-top"><span class="badge blue">进阶</span><span class="num">08</span></div>
+    <h3>07 · RAG 与知识增强</h3>
+    <p>embedding 原理、切块策略、混合检索 + rerank 管线、检索质量评估</p>
+    <span class="card-link">阅读 →</span>
+  </a>
+<a class="card" href="posts/08-planning.html">
+    <div class="card-top"><span class="badge blue">进阶</span><span class="num">09</span></div>
+    <h3>08 · 规划与推理策略</h3>
+    <p>Plan-and-Execute、ReWOO、Reflection 与规划失败模式</p>
+    <span class="card-link">阅读 →</span>
+  </a>
+<a class="card" href="posts/09-multi-agent.html">
+    <div class="card-top"><span class="badge purple">高级</span><span class="num">10</span></div>
+    <h3>09 · 多 Agent 系统</h3>
+    <p>上下文隔离原理、四种拓扑、handoff 机制与拆分决策框架</p>
+    <span class="card-link">阅读 →</span>
+  </a>
+<a class="card" href="posts/10-eval-observability.html">
+    <div class="card-top"><span class="badge purple">高级</span><span class="num">11</span></div>
+    <h3>10 · 评测与可观测性</h3>
+    <p>三层评测体系、LLM-as-judge 校准、轨迹评估与全链路追踪</p>
+    <span class="card-link">阅读 →</span>
+  </a>
+<a class="card" href="posts/11-security.html">
+    <div class="card-top"><span class="badge purple">高级</span><span class="num">12</span></div>
+    <h3>11 · 安全与权限</h3>
+    <p>prompt 注入纵深四层、最小权限、沙箱隔离与敏感操作确认门</p>
+    <span class="card-link">阅读 →</span>
+  </a>
+<a class="card" href="posts/12-production.html">
+    <div class="card-top"><span class="badge purple">高级</span><span class="num">13</span></div>
+    <h3>12 · 生产工程</h3>
+    <p>模型分级、prompt caching、降级阶梯、幂等设计与上线检查单</p>
+    <span class="card-link">阅读 →</span>
+  </a></div>
+</section>
+</main>
+<footer class="footer">
+  <p>Agent 应用开发教程系列 · 从入门到高级</p>
+</footer>
+<script src="assets/highlight.min.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>

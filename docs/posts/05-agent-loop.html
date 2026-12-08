@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="全系列的核心：带三重安全阀的完整循环实现、停止条件与完成质量校验、分级错误恢复策略、SQLite 检查点与断点续跑。">
+<title>05 · Agent 循环与状态机 · Agent 应用开发教程</title>
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="../index.html"><span class="logo">AG</span><span>Agent 应用开发教程</span></a>
+  <nav>
+    <a href="../index.html">首页</a>
+    <a href="../posts/index.html">Agent 应用开发</a>
+  </nav>
+</header>
+<main class="article">
+  <div class="breadcrumb"><a href="../index.html">首页</a> / <a href="../posts/index.html">Agent 应用开发</a> / 05 · Agent 循环与状态机</div>
+  <div class="article-head">
+    <span class="badge blue">进阶</span>
+    <h1>05 · Agent 循环与状态机</h1>
+    <p class="digest">全系列的核心：带三重安全阀的完整循环实现、停止条件与完成质量校验、分级错误恢复策略、SQLite 检查点与断点续跑。</p>
+  </div>
+  <div class="article-layout">
+    <aside class="toc"><div class="toc-title">目录</div><a href="#一-心智模型-agent-是一个带环境反馈的状态机">一、心智模型：Agent 是一个带环境反馈的状态机</a><a href="#二-生产级循环完整实现">二、生产级循环完整实现</a><a href="#逐条拆解设计决策">逐条拆解设计决策</a><a href="#三-停止条件与完成质量">三、停止条件与完成质量</a><a href="#四-错误恢复策略-分级响应">四、错误恢复策略：分级响应</a><a href="#五-状态持久化与断点续跑">五、状态持久化与断点续跑</a><a href="#六-从手写循环到框架">六、从手写循环到框架</a><a href="#常见坑">常见坑</a><a href="#进阶话题">进阶话题</a><a href="#自查清单">自查清单</a></aside>
+    <article class="markdown"><blockquote>知识点：ReAct 循环的完整生产级实现、停止条件、错误恢复策略、状态持久化与断点续跑。 本篇是全系列的核心：第 04 篇讲"单步"，本篇讲"把单步串成自主行动"。  <strong>配套可运行示例</strong>：<code class="inline">examples/agent-loop-demo/</code>（位于本仓库 agent-tutorial 目录下）——本篇所有实现都有完整可跑的代码（含 Mock 模式，无需 API Key），建议对照运行。</blockquote>
+<h2 id="一-心智模型-agent-是一个带环境反馈的状态机">一、心智模型：Agent 是一个带环境反馈的状态机</h2>
+<div class="code-block"><pre><code>            ┌──────────────────────────────────────┐
+            │                                      │
+  ┌─────┐   │   ┌────────┐    ┌──────────────┐     │
+  │ START│───┴──→│ LLM 决策│───→│ 有 tool_calls?│     │
+  └─────┘       └────────┘    └──────┬───────┘     │
+                                     │ 是           │ 否
+                              ┌──────▼───────┐   完成 → 返回
+                              │ 执行工具       │
+                              │ 结果回填上下文 │──→ 回到 LLM 决策
+                              └──────────────┘</code></pre></div>
+<p>每次 LLM 决策是三个选择之一：<strong>调工具（行动）、直接回答（完成）、（隐式的）请求澄清</strong>。循环的工程问题是三个：何时停、错了怎么办、崩了怎么续。</p>
+<h2 id="二-生产级循环完整实现">二、生产级循环完整实现</h2>
+<div class="code-block"><div class="code-lang">python</div><pre><code class="language-python">import json, time
+from dataclasses import dataclass, field
+
+@dataclass
+class AgentConfig:
+    max_turns: int = 30                    # 硬上限
+    max_tool_failures_in_row: int = 3      # 连续失败熔断
+    tool_result_max_chars: int = 8000      # 工具结果截断
+    max_context_tokens: int = 150_000      # 上下文预算
+
+@dataclass
+class AgentState:
+    """与 messages 分离的状态——这是可持久化的最小集"""
+    turns: int = 0
+    consecutive_failures: int = 0
+    status: str = "running"                # running | done | blocked | failed
+    notes: list = field(default_factory=list)   # scratchpad（见第 06 篇）
+
+def run_agent(messages, tools, tool_executor: dict, cfg: AgentConfig = AgentConfig()):
+    state = AgentState()
+    while state.status == "running":
+        # ① 安全阀 1：轮数上限
+        if state.turns &gt;= cfg.max_turns:
+            state.status = "blocked"
+            break
+        # ② 安全阀 2：上下文预算（超出则压缩，见第 06 篇）
+        if est_tokens(messages) &gt; cfg.max_context_tokens:
+            messages = compact_history(messages)
+
+        resp = client.chat.completions.create(
+            model=MODEL, messages=messages, tools=tools)
+        msg = resp.choices[0].message
+        messages.append(msg)
+        state.turns += 1
+
+        # ③ 终止判定：无工具调用 = 完成
+        if not msg.tool_calls:
+            state.status = "done"
+            return msg.content, messages, state
+
+        # ④ 执行工具（可并行，见第 04 篇）
+        for tc in msg.tool_calls:
+            try:
+                raw = tool_executor[tc.function.name](**json.loads(tc.function.arguments))
+                result, failed = str(raw)[:cfg.tool_result_max_chars], False
+                state.consecutive_failures = 0
+            except Exception as e:
+                result, failed = format_tool_error(e), True
+                state.consecutive_failures += 1
+
+            messages.append({"role": "tool", "tool_call_id": tc.id, "content": result})
+
+        # ⑤ 安全阀 3：连续失败熔断——把熔断本身告知模型，给它一次总结机会
+        if state.consecutive_failures &gt;= cfg.max_tool_failures_in_row:
+            messages.append({"role": "user", "content":
+                "系统提示：工具已连续失败 3 次。请停止重试相同操作，"
+                "总结已获得的信息与阻塞原因，给出当前进展和后续建议。"})
+            state.consecutive_failures = 0
+
+    final = client.chat.completions.create(model=MODEL, messages=messages)
+    return (final.choices[0].message.content or "任务未完成"), messages, state</code></pre></div>
+<h3 id="逐条拆解设计决策">逐条拆解设计决策</h3>
+<p><strong>① max_turns 为什么是 30 而不是 5 或 200</strong>：太小的上限让复杂任务"被判死刑"，太大则失控循环烧钱。更好的实践是<strong>软硬结合</strong>：软限制（如第 20 轮时注入"你已运行 20 轮，请尽快收敛"）+ 硬上限兜底。</p>
+<p><strong>③ 终止判定</strong>：<code class="inline">tool_calls</code> 为空即完成——这是唯一可靠的完成信号，不要靠解析文本里的"任务完成"字样。需要强制收敛时用 <code class="inline">tool_choice="none"</code>。</p>
+<p><strong>⑤ 熔断要"告知"而不是"掐断"</strong>：直接 break 会让模型失去收尾机会，产出半截结果；注入一条系统提示让它总结现状，体验好得多。这个技巧对各种"强制中断"场景通用。</p>
+<h2 id="三-停止条件与完成质量">三、停止条件与完成质量</h2>
+<p>"循环停了" ≠ "任务完成了"。三类停止要区分：</p>
+<div class="table-wrap"><table><thead><tr><th>停止类型</th><th>信号</th><th>处理</th></tr></thead><tbody><tr><td>正常完成</td><td>无 tool_calls + 内容符合验收标准</td><td>正常返回</td></tr><tr><td>提前放弃</td><td>模型回答"我无法完成……"却没试关键工具</td><td><strong>追问一次</strong>："你还没调用 X 工具，请尝试后再答复"</td></tr><tr><td>触发上限</td><td>turns/max_tokens 到限</td><td>标记 blocked，返回进展摘要而非最终答案</td></tr></tbody></table></div>
+<div class="code-block"><div class="code-lang">python</div><pre><code class="language-python">def verify_completion(answer: str, task: str) -&gt; bool:
+    """完成质量校验：轻量用规则，重度用 LLM judge（见第 10 篇）"""
+    verdict = client.chat.completions.create(
+        model=JUDGE_MODEL,
+        messages=[{"role": "user", "content":
+            f"任务：{task}\nAgent 的回答：{answer}\n"
+            "回答是否真正完成了任务？只回答 JSON: {\"done\": true/false, \"reason\": \"...\"}"}],
+        response_format={"type": "json_object"},
+    )
+    return json.loads(verdict.choices[0].message.content)["done"]</code></pre></div>
+<p>完成校验失败时把 <code class="inline">reason</code> 喂回去让 Agent 继续——这是"自我修正循环"的最简形态。</p>
+<h2 id="四-错误恢复策略-分级响应">四、错误恢复策略：分级响应</h2>
+<p>工具失败后模型可能的三种反应：盲重试（最常见也最危险）、换方法（理想）、放弃。用<strong>分级策略</strong>引导它：</p>
+<div class="code-block"><div class="code-lang">python</div><pre><code class="language-python">FAILURE_POLICY_PROMPT = """工具执行失败的应对规则：
+1. 第 1 次失败：检查参数是否正确，修正后重试一次
+2. 第 2 次相同失败：改用其他工具或方法达成同一子目标
+3. 第 3 次失败：标记该子目标受阻，继续其余部分，最后在结果中说明受阻项
+禁止：用完全相同的参数重复调用同一工具。"""</code></pre></div>
+<p>把这个策略放进系统提示词（第 02 篇），并在代码层用 <code class="inline">consecutive_failures</code> 计数兜底——<strong>模型自觉 + 代码强制，两层都要有</strong>。</p>
+<h2 id="五-状态持久化与断点续跑">五、状态持久化与断点续跑</h2>
+<p>长任务（跑几分钟到几小时）必须能从崩溃中恢复。关键设计：<strong>messages + AgentState 是可序列化的最小持久化单元</strong>。</p>
+<div class="code-block"><div class="code-lang">python</div><pre><code class="language-python">import sqlite3, json
+
+db = sqlite3.connect("agent_runs.db")
+db.execute("""CREATE TABLE IF NOT EXISTS runs (
+    run_id TEXT PRIMARY KEY, status TEXT, step INT,
+    messages TEXT, state TEXT, updated_at REAL)""")
+
+def checkpoint(run_id, messages, state, step):
+    db.execute("INSERT OR REPLACE INTO runs VALUES (?,?,?,?,?,?)",
+        (run_id, state.status, step,
+         json.dumps([serialize(m) for m in messages]),   # tool_calls 等字段需自定义序列化
+         json.dumps(asdict(state)), time.time()))
+    db.commit()
+
+def resume(run_id):
+    row = db.execute("SELECT messages, state, step FROM runs WHERE run_id=?", (run_id,)).fetchone()
+    return deserialize(row[0]), deserialize(row[1]), row[2]</code></pre></div>
+<p>要点：</p>
+<ul>
+<li><strong>每轮 checkpoint 一次</strong>（每轮一次 LLM 调用，开销可接受）；</li>
+<li><strong>工具执行要有幂等保护</strong>（第 12 篇）——恢复后重放同一轮可能重复执行写操作；</li>
+<li>序列化 assistant 消息里的 <code class="inline">tool_calls</code> 结构需要自定义（SDK 对象不是纯 dict），或改用各框架的 checkpointer（LangGraph 的 <code class="inline">SqliteSaver</code>/<code class="inline">PostgresSaver</code> 开箱即用）；</li>
+<li>恢复后先<strong>注入一条"你从断点恢复，已完成 X"</strong> 的消息，让模型重建任务上下文。</li>
+</ul>
+<h2 id="六-从手写循环到框架">六、从手写循环到框架</h2>
+<p>手写循环（上文）约 100 行，覆盖了 80% 场景。什么时候值得换框架：</p>
+<div class="table-wrap"><table><thead><tr><th>需求</th><th>手写够用</th><th>考虑框架</th></tr></thead><tbody><tr><td>单 Agent + 工具循环</td><td>✅</td><td>—</td></tr><tr><td>需要分支/并行的固定流程</td><td>勉强</td><td><strong>LangGraph</strong>（图状态机，节点=步骤，边=流转，天然支持 checkpointer）</td></tr><tr><td>复杂人机协作（中断-恢复-审批）</td><td>复杂</td><td>LangGraph 的 interrupt 机制</td></tr><tr><td>OpenAI 生态快速起步</td><td>—</td><td>OpenAI Agents SDK（循环+handoff+guardrails 开箱即用）</td></tr></tbody></table></div>
+<p><strong>本质</strong>：框架的价值是把"循环 + 状态持久化 + 分支编排"标准化，省掉你手写状态机的维护成本；但循环本身不会因为框架而更聪明。理解了本篇的手写实现，任何框架都只是"换个写法"。</p>
+<h2 id="常见坑">常见坑</h2>
+<ol>
+<li><strong>没有轮数上限</strong>：模型陷入"调用→失败→再调用"死循环，一晚烧掉几百美元。三个安全阀一个都不能省。</li>
+<li><strong>max_turns 用完直接丢弃结果</strong>：不返回进展摘要，用户看到空结果。断点处让模型总结，永远有产出。</li>
+<li><strong>把整轮 messages 存内存</strong>：进程重启全丢。长任务必须持久化。</li>
+<li><strong>忽略上下文预算</strong>：跑 50 轮后 messages 达到 300K token，API 直接报超长错误。每轮前检查预算（见 ① 处）。</li>
+<li><strong>完成校验缺失</strong>：模型说"已完成"就采信。关键任务加 verify_completion，至少抽样人工复核。</li>
+</ol>
+<h2 id="进阶话题">进阶话题</h2>
+<ul>
+<li><strong>步级并行</strong>：DAG 中无依赖的子任务并行执行（规划产出的并行子任务，见第 08 篇），asyncio.gather 一把梭。</li>
+<li><strong>中断-恢复协议</strong>：人机协作中"暂停等待用户输入"作为一种特殊状态（LangGraph 的 <code class="inline">interrupt()</code>），审批流的标准实现。</li>
+<li><strong>多轮 self-correction 的成本权衡</strong>：verify + 重试最多放大 2~3 倍成本，只对关键任务开启，并设重试上限。</li>
+<li><strong>流式 trace</strong>：每轮把"模型在干什么"以 SSE 推给前端（正在调用哪个工具、进展百分比），Agent 产品的体验分水岭。</li>
+</ul>
+<h2 id="自查清单">自查清单</h2>
+<ul>
+<li>[ ] max_turns / 连续失败熔断 / 上下文预算三个安全阀齐全</li>
+<li>[ ] 熔断时让模型总结进展，而非静默掐断</li>
+<li>[ ] 有完成质量校验，"声称完成"与"真完成"区分</li>
+<li>[ ] 长任务每轮 checkpoint，可断点续跑</li>
+<li>[ ] 系统提示词含分级错误恢复策略</li>
+</ul><div class="article-nav">
+    <a class="prev" href="../posts/04-tools-and-mcp.html">← 04 · 工具调用与 MCP</a>
+    <a class="next" href="../posts/06-memory.html">06 · 记忆系统 →</a>
+  </div></article>
+  </div>
+</main>
+<footer class="footer">
+  <p>Agent 应用开发教程系列 · 从入门到高级</p>
+</footer>
+<script src="../assets/highlight.min.js"></script>
+<script src="../assets/app.js"></script>
+</body>
+</html>
