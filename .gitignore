@@ -5,3 +5,4 @@ agent_runs.db
 agent-tutorial/examples/**/agent_runs.db
 agent-tutorial/examples/**/workspace/report.md
 node_modules/
+.workbuddy/
